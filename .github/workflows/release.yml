@@ -1,0 +1,94 @@
+# Exécutables de TrackFX, joints à la release GitHub publiée :
+#   - Windows : installeur .exe (sans droits administrateur) et version portable .zip ;
+#   - macOS : .dmg pour Apple Silicon (M1 et suivants) et pour les Mac Intel.
+# Chaque paquet embarque son Java (jpackage) : rien à installer à part le jeu.
+# Relancer à la main : Actions > Release > Run workflow, avec le tag (ex. v1.0.0).
+name: Release
+
+on:
+  release:
+    types: [published]
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: "Tag de la release (ex. v1.0.0)"
+        required: true
+
+permissions:
+  contents: write
+
+jobs:
+  package:
+    name: ${{ matrix.label }}
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - os: windows-2022
+            label: windows
+          - os: macos-15
+            label: macos-apple-silicon
+          - os: macos-15-intel
+            label: macos-intel
+    runs-on: ${{ matrix.os }}
+    env:
+      TAG: ${{ github.event.release.tag_name || inputs.tag }}
+      GH_TOKEN: ${{ github.token }}
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ env.TAG }}
+
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: "25"
+          cache: maven
+
+      - name: Jar autonome (JavaFX de la plateforme inclus)
+        run: |
+          bash ./mvnw -B -q package
+          echo "VERSION=${TAG#v}" >> "$GITHUB_ENV"
+          mkdir -p input dist
+          cp target/trackfx.jar input/
+
+      - name: Vérification de la simulation (déterminisme, replays)
+        if: runner.os == 'Windows'
+        run: java -cp target/classes trackfx.SimCheck
+
+      - name: Paquets Windows (installeur .exe et .zip portable)
+        if: runner.os == 'Windows'
+        run: |
+          export PATH="/c/Program Files (x86)/WiX Toolset v3.14/bin:$PATH"
+          COMMON=(--name TrackFX --app-version "$VERSION" --vendor "TrackFX"
+                  --description "TrackFX - contre-la-montre en F1"
+                  --input input --main-jar trackfx.jar --main-class trackfx.Launcher
+                  --java-options "--enable-native-access=ALL-UNNAMED"
+                  --icon packaging/TrackFX.ico)
+          jpackage --type exe "${COMMON[@]}" --win-per-user-install --win-menu --win-menu-group TrackFX \
+                   --win-shortcut --win-dir-chooser --dest build-exe
+          mv build-exe/TrackFX-*.exe "dist/TrackFX-$VERSION-windows-installer.exe"
+          jpackage --type app-image "${COMMON[@]}" --dest build-image
+          (cd build-image && 7z a -tzip "../dist/TrackFX-$VERSION-windows-portable.zip" TrackFX > /dev/null)
+
+      - name: Paquet macOS (.dmg)
+        if: runner.os == 'macOS'
+        run: |
+          jpackage --type app-image --name TrackFX --app-version "$VERSION" --vendor "TrackFX" \
+                   --input input --main-jar trackfx.jar --main-class trackfx.Launcher \
+                   --java-options "--enable-native-access=ALL-UNNAMED" \
+                   --icon packaging/TrackFX.icns --mac-package-identifier fr.trackfx.app --mac-package-name TrackFX \
+                   --dest build-image
+          # Signature ad hoc : sans elle, un exécutable arm64 est refusé par macOS.
+          codesign --force --deep --sign - build-image/TrackFX.app
+          jpackage --type dmg --app-image build-image/TrackFX.app --name TrackFX --app-version "$VERSION" \
+                   --vendor "TrackFX" --dest build-dmg
+          mv build-dmg/TrackFX-*.dmg "dist/TrackFX-$VERSION-${{ matrix.label }}.dmg"
+
+      - name: Ajout à la release
+        run: |
+          ls -la dist
+          gh release upload "$TAG" dist/* --clobber

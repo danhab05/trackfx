@@ -1,0 +1,8 @@
+target/
+shots/
+*.iml
+.idea/
+.vscode/
+telemetry/
+recordings/
+*.blend1

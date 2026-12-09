@@ -1,0 +1,11 @@
+* text=auto
+mvnw text eol=lf
+*.sh text eol=lf
+*.cmd text eol=crlf
+*.blend binary
+*.png binary
+*.jpg binary
+*.ico binary
+*.icns binary
+*.wav binary
+*.ogg binary

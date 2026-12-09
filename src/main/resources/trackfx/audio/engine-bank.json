@@ -1,0 +1,78 @@
+{
+ "source": "Leclerc, Monaco 2022 pole lap onboard (data/raw/onboard.wav)",
+ "sampleRate": 32000,
+ "loops": [
+  {
+   "load": "on",
+   "rpm": 8000,
+   "start": 0,
+   "length": 27022
+  },
+  {
+   "load": "on",
+   "rpm": 9000,
+   "start": 28622,
+   "length": 24577
+  },
+  {
+   "load": "on",
+   "rpm": 9900,
+   "start": 54799,
+   "length": 30548
+  },
+  {
+   "load": "on",
+   "rpm": 10600,
+   "start": 86947,
+   "length": 86768
+  },
+  {
+   "load": "on",
+   "rpm": 11200,
+   "start": 175315,
+   "length": 103145
+  },
+  {
+   "load": "on",
+   "rpm": 11800,
+   "start": 280060,
+   "length": 82972
+  },
+  {
+   "load": "off",
+   "rpm": 7000,
+   "start": 364632,
+   "length": 27360
+  },
+  {
+   "load": "off",
+   "rpm": 8000,
+   "start": 393592,
+   "length": 38368
+  },
+  {
+   "load": "off",
+   "rpm": 9000,
+   "start": 433560,
+   "length": 22812
+  },
+  {
+   "load": "off",
+   "rpm": 10000,
+   "start": 457972,
+   "length": 22901
+  },
+  {
+   "load": "off",
+   "rpm": 11000,
+   "start": 482473,
+   "length": 40441
+  },
+  {
+   "load": "off",
+   "rpm": 11900,
+   "start": 524514,
+   "length": 31065
+  }
+ ]
+}
