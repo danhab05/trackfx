@@ -77,6 +77,41 @@ public final class SimCheck {
                 System.out.printf("   %-8s manette (analogique) : %s%n", mode,
                         padSame ? "même tour, replay identique" : "DIFFÉRENT (" + Timing.format(pad.finishTime) + " / " + Timing.format(padAgain.finishTime) + ")");
             }
+
+            // Tours enchaînés (tour lancé) : chaque tour se rejoue à l'identique depuis le départ de la séance
+            // (Race#skip), et depuis l'instantané pris sur la ligne (départ du fantôme).
+            Race chain = new Race(track, Race.StartMode.FLYING);
+            chain.chain = true;
+            Autopilot pilot3 = new Autopilot(track);
+            Replay.Recorder rec3 = new Replay.Recorder();
+            List<Integer> times = new java.util.ArrayList<>();
+            List<Race> starts = new java.util.ArrayList<>();
+            Race[] holder = {chain};
+            chain.listener = new Race.Listener() {
+                @Override public void onLapStart() { Race r = holder[0].copy(); r.chain = false; starts.add(r); }
+                @Override public void onFinish(int time) { times.add(time); }
+            };
+            int guard3 = 0;
+            while (times.size() < 3 && guard3++ < 1_500_000) {
+                int input = pilot3.input(chain.car);
+                if (chain.step(input)) rec3.push(chain.tick - 1, input);
+            }
+            List<Replay.Event> ev3 = Replay.decode(Replay.encode(rec3.events));
+            StringBuilder laps = new StringBuilder();
+            boolean chainOk = times.size() == 3;
+            for (int k = 0; k < times.size(); k++) {
+                Race again = new Race(track, Race.StartMode.FLYING, k);
+                Replay.Player pl = new Replay.Player(ev3);
+                while (again.phase != Race.Phase.FINISHED && again.tick < 2_000_000) again.step(pl.inputAt(again.tick));
+                Race snap = starts.get(k).copy();
+                Replay.Player pl2 = new Replay.Player(ev3);
+                while (snap.phase != Race.Phase.FINISHED && snap.tick < 2_000_000) snap.step(pl2.inputAt(snap.tick));
+                boolean same = again.finishTime == times.get(k) && snap.finishTime == times.get(k);
+                chainOk &= same;
+                laps.append(Timing.format(times.get(k))).append(same ? "" : " (DIFFÉRENT : " + Timing.format(again.finishTime) + " / " + Timing.format(snap.finishTime) + ")").append("  ");
+            }
+            ok &= chainOk;
+            System.out.printf("   enchaînés %s: %s%n", laps, chainOk ? "replays identiques" : "ÉCHEC");
         }
         System.out.println(ok ? "OK" : "ÉCHEC");
         if (!ok) System.exit(1);

@@ -510,6 +510,7 @@ public final class MenuView {
 
         g.addRow(row++, label("Fantôme du meilleur tour", "opt-label"), check(settings.ghost, v -> settings.ghost = v));
         g.addRow(row++, label("Trajectoire idéale", "opt-label"), check(settings.racingLine, v -> settings.racingLine = v));
+        g.addRow(row++, label("Anticrénelage (plus lent)", "opt-label"), check(settings.antialiasing, v -> settings.antialiasing = v));
         g.addRow(row++, label("Mini-carte", "opt-label"), check(settings.minimap, v -> settings.minimap = v));
         g.addRow(row++, label("Son moteur", "opt-label"), check(settings.sound, v -> settings.sound = v));
         Slider vol = new Slider(0, 1, settings.volume);

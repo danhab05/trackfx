@@ -31,6 +31,15 @@ public final class Race {
 
     public final Track track;
     public final StartMode start;
+    /**
+     * Tours bouclés sans s'arrêter avant le tour visé (relecture d'un tour enchaîné : on rejoue la séance depuis le
+     * début, les tours précédents passent en silence).
+     */
+    public final int skip;
+    /** Tours enchaînés : la ligne franchie, le tour suivant part aussitôt au lieu de finir la course. */
+    public boolean chain;
+    /** Tours bouclés depuis le départ (index du tour en cours). */
+    public int lap;
     public Car car;
     public Phase phase = Phase.READY;
     /** Pas (ms) depuis la première touche : indexe le replay. */
@@ -48,9 +57,31 @@ public final class Race {
     private final Track.EscapeHit hit = new Track.EscapeHit();
 
     public Race(Track track, StartMode start) {
+        this(track, start, 0);
+    }
+
+    public Race(Track track, StartMode start, int skip) {
         this.track = track;
         this.start = start;
+        this.skip = skip;
         reset();
+    }
+
+    /** Copie exacte (instantané rejouable) ; l'écouteur n'est pas copié. */
+    public Race copy() {
+        Race r = new Race(track, start, skip);
+        r.chain = chain;
+        r.lap = lap;
+        r.car = car.copy();
+        r.phase = phase;
+        r.tick = tick;
+        r.lapStart = lapStart;
+        r.nextCheckpoint = nextCheckpoint;
+        r.splits.addAll(splits);
+        r.finishTime = finishTime;
+        r.invalid = invalid;
+        r.lastInput = lastInput;
+        return r;
     }
 
     /** Échantillon où commence l'élan d'un tour lancé : avant le dernier virage nommé. */
@@ -93,6 +124,7 @@ public final class Race {
         finishTime = -1;
         invalid = false;
         lastInput = 0;
+        lap = 0;
     }
 
     /** Avance d'un pas. Renvoie false quand la touche est ignorée (tour fini, ou en attente de la première touche). */
@@ -169,9 +201,30 @@ public final class Race {
                 nextCheckpoint++;
             }
         } else if (crossed(prev, moved, 0)) {
-            phase = Phase.FINISHED;
-            finishTime = elapsed();
-            listener.onFinish(finishTime);
+            int time = elapsed();
+            if (lap < skip) { // tour d'avant le tour relu : on enchaîne en silence
+                lap++;
+                newLap();
+                return;
+            }
+            finishTime = time;
+            if (!chain) {
+                phase = Phase.FINISHED;
+                listener.onFinish(time);
+                return;
+            }
+            listener.onFinish(time); // splits et invalid sont encore ceux du tour bouclé
+            lap++;
+            newLap();
+            listener.onLapStart();
         }
+    }
+
+    private void newLap() {
+        lapStart = tick;
+        nextCheckpoint = 0;
+        splits.clear();
+        finishTime = -1;
+        invalid = false;
     }
 }

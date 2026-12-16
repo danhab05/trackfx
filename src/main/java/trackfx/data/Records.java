@@ -28,6 +28,11 @@ public final class Records {
         /** Chrono à chaque point de passage. */
         public int[] splits;
         public int[] sectors;
+        /**
+         * Tour enchaîné : nombre de tours bouclés avant lui dans la même séance. Le replay contient alors toute la
+         * séance depuis le départ (voir Race#skip).
+         */
+        public int lap;
 
         Map<String, Object> toJson() {
             Map<String, Object> m = new LinkedHashMap<>();
@@ -37,6 +42,7 @@ public final class Records {
             m.put("date", date);
             m.put("splits", splits);
             m.put("sectors", sectors);
+            if (lap > 0) m.put("lap", lap);
             m.put("replay", replay);
             return m;
         }
@@ -51,6 +57,7 @@ public final class Records {
             e.splits = m.get("splits") != null ? Json.ints(m.get("splits")) : new int[0];
             e.sectors = m.get("sectors") != null ? Json.ints(m.get("sectors")) : new int[0];
             e.replay = Json.str(m, "replay", null);
+            e.lap = (int) Json.num(m, "lap", 0);
             return e;
         }
     }
