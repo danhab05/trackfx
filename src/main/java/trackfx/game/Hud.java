@@ -319,7 +319,7 @@ final class Hud {
         // Chrono du tour.
         int elapsed = race.phase == Race.Phase.FINISHED ? race.finishTime : race.elapsed();
         c.setTextAlign(TextAlignment.LEFT);
-        if (race.phase == Race.Phase.OUTLAP) {
+        if (race.phase == Race.Phase.OUTLAP || race.lap < race.skip) { // élan, ou fin du tour d'avant (replay enchaîné)
             double toLine = Math.max(0, track.length - track.s[race.car.pos.seg]);
             c.setFill(Color.WHITE);
             c.setFont(F_LAP_LABEL);
@@ -350,7 +350,7 @@ final class Hud {
         // Secteurs.
         int[] cps = track.data.checkpoints, se = track.data.sectorEnds;
         int cur;
-        if (race.phase != Race.Phase.RUNNING) cur = -1;
+        if (race.phase != Race.Phase.RUNNING || race.lap < race.skip) cur = -1;
         else if (race.nextCheckpoint <= se[0]) cur = 0;
         else if (race.nextCheckpoint <= se[1]) cur = 1;
         else cur = 2;

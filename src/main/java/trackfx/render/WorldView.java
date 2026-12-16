@@ -265,6 +265,62 @@ public final class WorldView {
         };
     }
 
+    // ------------------------------------------------------------------ écartement hors champ
+
+    /** MeshViews du décor (fixes) et leur sphère englobante dans le repère de la scène. */
+    private MeshView[] cullViews;
+    private double[] cullSphere;
+    private boolean[] cullShown;
+
+    /**
+     * Masque les morceaux du décor entièrement hors du cône de vue de la caméra : JavaFX envoie sinon au GPU les
+     * 760 000 triangles de Monaco à chaque image, même ceux situés derrière la voiture.
+     */
+    public void cull(javafx.scene.PerspectiveCamera cam, double aspect) {
+        if (cullViews == null) {
+            List<MeshView> views = new java.util.ArrayList<>();
+            collect(root, views);
+            cullViews = views.toArray(new MeshView[0]);
+            cullSphere = new double[cullViews.length * 4];
+            cullShown = new boolean[cullViews.length];
+            java.util.Arrays.fill(cullShown, true);
+            if (System.getProperty("trackfx.perf") != null) System.out.println("PERF morceaux de décor : " + cullViews.length);
+            for (int k = 0; k < cullViews.length; k++) {
+                javafx.geometry.Bounds b = cullViews[k].localToScene(cullViews[k].getBoundsInLocal());
+                cullSphere[k * 4] = (b.getMinX() + b.getMaxX()) / 2;
+                cullSphere[k * 4 + 1] = (b.getMinY() + b.getMaxY()) / 2;
+                cullSphere[k * 4 + 2] = (b.getMinZ() + b.getMaxZ()) / 2;
+                cullSphere[k * 4 + 3] = 0.5 * Math.sqrt(b.getWidth() * b.getWidth() + b.getHeight() * b.getHeight() + b.getDepth() * b.getDepth());
+            }
+        }
+        javafx.scene.transform.Transform tr = cam.getLocalToSceneTransform();
+        Point3D pos = tr.transform(0, 0, 0), f = tr.deltaTransform(0, 0, 1).normalize();
+        double half = Math.atan(Math.tan(Math.toRadians(cam.getFieldOfView()) / 2) * Math.sqrt(1 + aspect * aspect))
+                + Math.toRadians(4); // marge : la caméra bouge entre deux images
+        double sinH = Math.sin(Math.min(half, Math.PI / 2)), cosH = Math.cos(Math.min(half, Math.PI / 2));
+        double px = pos.getX(), py = pos.getY(), pz = pos.getZ(), fx = f.getX(), fy = f.getY(), fz = f.getZ();
+        for (int k = 0; k < cullViews.length; k++) {
+            int o = k * 4;
+            double vx = cullSphere[o] - px, vy = cullSphere[o + 1] - py, vz = cullSphere[o + 2] - pz, r = cullSphere[o + 3];
+            // Sphère contre cône : distance le long de l'axe (a) et à l'axe (b).
+            double a = vx * fx + vy * fy + vz * fz;
+            double b = Math.sqrt(Math.max(0, vx * vx + vy * vy + vz * vz - a * a));
+            boolean in = b * cosH - a * sinH <= r;
+            if (cullShown[k] != in) {
+                cullShown[k] = in;
+                cullViews[k].setVisible(in);
+            }
+        }
+    }
+
+    private void collect(javafx.scene.Parent p, List<MeshView> out) {
+        for (Node n : p.getChildrenUnmodifiable()) {
+            if (n == cars) continue;
+            if (n instanceof MeshView m) out.add(m);
+            else if (n instanceof javafx.scene.Parent q) collect(q, out);
+        }
+    }
+
     private static final java.util.Map<Integer, javafx.scene.image.Image> SOLID = new java.util.HashMap<>();
 
     /**

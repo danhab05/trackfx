@@ -148,29 +148,70 @@ public final class MeshBuilder {
 
     // ------------------------------------------------------------------ construction
 
-    /** MeshViews (découpées en morceaux) avec ce matériau, ou le matériau de la palette si null. */
+    /** Côté des cases du découpage spatial (m) : chaque MeshView reste groupée pour être écartée hors champ. */
+    private static final double CELL = 300;
+    /** En dessous, une seule MeshView : pas la peine de multiplier les appels de dessin. */
+    private static final int MIN_SPLIT = 4000;
+
+    /**
+     * MeshViews (découpées en morceaux) avec ce matériau, ou le matériau de la palette si null. Les triangles sont
+     * regroupés par case de {@link #CELL} m, pour que {@link WorldView#cull} puisse masquer ce qui est hors champ.
+     */
     public List<MeshView> build(Material material) {
-        List<MeshView> out = new ArrayList<>();
         int total = verts / 3;
-        for (int start = 0; start < total; start += CHUNK) {
-            int count = Math.min(CHUNK, total - start);
-            TriangleMesh mesh = new TriangleMesh(VertexFormat.POINT_NORMAL_TEXCOORD);
-            int v0 = start * 3, nv = count * 3;
-            mesh.getPoints().setAll(pts, v0 * 3, nv * 3);
-            mesh.getNormals().setAll(nrm, v0 * 3, nv * 3);
-            mesh.getTexCoords().setAll(tex, v0 * 2, nv * 2);
-            int[] faces = new int[nv * 3];
-            for (int i = 0; i < nv; i++) {
-                faces[i * 3] = i;
-                faces[i * 3 + 1] = i;
-                faces[i * 3 + 2] = i;
+        int[] order = new int[total];
+        for (int t = 0; t < total; t++) order[t] = t;
+        if (total >= MIN_SPLIT) {
+            long[] key = new long[total];
+            for (int t = 0; t < total; t++) {
+                int k = t * 9;
+                double cx = (pts[k] + pts[k + 3] + pts[k + 6]) / 3, cz = (pts[k + 2] + pts[k + 5] + pts[k + 8]) / 3;
+                key[t] = ((long) Math.floor(cx / CELL) << 32) + (long) Math.floor(cz / CELL);
             }
-            mesh.getFaces().setAll(faces);
-            MeshView view = new MeshView(mesh);
-            view.setCullFace(CullFace.NONE);
-            view.setMaterial(material != null ? material : palette.material());
-            out.add(view);
+            // Tri stable par case : l'ordre de dessin d'origine est conservé à l'intérieur d'une case.
+            Integer[] boxed = new Integer[total];
+            for (int t = 0; t < total; t++) boxed[t] = t;
+            Arrays.sort(boxed, (a, b) -> Long.compare(key[a], key[b]));
+            for (int t = 0; t < total; t++) order[t] = boxed[t];
+            List<MeshView> out = new ArrayList<>();
+            int start = 0;
+            while (start < total) {
+                int end = start;
+                long cell = key[order[start]];
+                while (end < total && key[order[end]] == cell && end - start < CHUNK) end++;
+                out.add(view(order, start, end, material));
+                start = end;
+            }
+            return out;
         }
+        List<MeshView> out = new ArrayList<>();
+        for (int start = 0; start < total; start += CHUNK) out.add(view(order, start, Math.min(total, start + CHUNK), material));
         return out;
+    }
+
+    private MeshView view(int[] order, int from, int to, Material material) {
+        int nv = (to - from) * 3;
+        float[] p = new float[nv * 3], n = new float[nv * 3], t = new float[nv * 2];
+        for (int q = from; q < to; q++) {
+            int src = order[q] * 3, dst = (q - from) * 3;
+            System.arraycopy(pts, src * 3, p, dst * 3, 9);
+            System.arraycopy(nrm, src * 3, n, dst * 3, 9);
+            System.arraycopy(tex, src * 2, t, dst * 2, 6);
+        }
+        TriangleMesh mesh = new TriangleMesh(VertexFormat.POINT_NORMAL_TEXCOORD);
+        mesh.getPoints().setAll(p);
+        mesh.getNormals().setAll(n);
+        mesh.getTexCoords().setAll(t);
+        int[] faces = new int[nv * 3];
+        for (int i = 0; i < nv; i++) {
+            faces[i * 3] = i;
+            faces[i * 3 + 1] = i;
+            faces[i * 3 + 2] = i;
+        }
+        mesh.getFaces().setAll(faces);
+        MeshView view = new MeshView(mesh);
+        view.setCullFace(CullFace.NONE);
+        view.setMaterial(material != null ? material : palette.material());
+        return view;
     }
 }

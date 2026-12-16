@@ -24,6 +24,8 @@ public final class Settings {
     public String startMode = "FLYING";
     public String carColor = "#1b2b57"; // bleu nuit mat de la RB22
     public double fov = 62;
+    /** Anticrénelage 3D : plus joli mais coûteux sur les puces graphiques intégrées (saccades). */
+    public boolean antialiasing = false;
     public String lastCircuit = "monaco";
 
     public static final String[][] CAR_COLORS = {
@@ -51,6 +53,7 @@ public final class Settings {
         s.startMode = p.getProperty("startMode", s.startMode);
         s.carColor = p.getProperty("carColor", s.carColor);
         s.fov = parse(p.getProperty("fov"), s.fov);
+        s.antialiasing = Boolean.parseBoolean(p.getProperty("antialiasing", "" + s.antialiasing));
         s.lastCircuit = p.getProperty("lastCircuit", s.lastCircuit);
         return s;
     }
@@ -68,6 +71,7 @@ public final class Settings {
         p.setProperty("startMode", startMode);
         p.setProperty("carColor", carColor);
         p.setProperty("fov", "" + fov);
+        p.setProperty("antialiasing", "" + antialiasing);
         p.setProperty("lastCircuit", lastCircuit);
         try {
             Files.createDirectories(DIR);

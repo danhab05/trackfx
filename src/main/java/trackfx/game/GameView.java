@@ -69,10 +69,19 @@ public final class GameView {
     LapTrace refTrace;
     Race ghostRace;
     private Replay.Player ghostPlayer;
+    /** Touches du meilleur tour, et instantané de sa course sur la ligne au début du tour (tour lancé). */
+    private List<Replay.Event> ghostEvents;
+    private Race ghostStart;
+    /** Le fantôme roule à race.tick + ghostOffset : recalé sur la ligne à chaque début de tour. */
+    private int ghostOffset;
+    /** Instantané de la course au début du tour en cours (devient le départ du fantôme si le tour est un record). */
+    private Race curLapStart;
 
     // Replay.
     Race replayRace;
     private Replay.Player replayPlayer;
+    /** Point de départ du replay (rejoué depuis ici à chaque boucle). */
+    private Race replayStart;
     Records.Entry replayEntry;
     String replayTitle = "";
     double replaySpeed = 1;
@@ -81,6 +90,8 @@ public final class GameView {
 
     // Dernier tour bouclé.
     private List<Replay.Event> lastLapEvents;
+    private int lastLapSkip;
+    private int[] lastLapSplits = new int[0];
     int lastLapTime = -1;
     /** Écart du dernier tour bouclé avec le meilleur tour d'avant (NaN s'il n'y en avait pas). */
     double finishDelta = Double.NaN;
@@ -141,7 +152,7 @@ public final class GameView {
         world.cars.getChildren().setAll(carModel.node, ghostModel.node);
         world.lineGroup.setVisible(settings.racingLine);
 
-        sub = new SubScene(world.root, 1280, 720, true, SceneAntialiasing.BALANCED);
+        sub = new SubScene(world.root, 1280, 720, true, settings.antialiasing ? SceneAntialiasing.BALANCED : SceneAntialiasing.DISABLED);
         // Le remplissage dégradé d'une SubScene 3D est mal rendu par JavaFX : le ciel est un fond 2D derrière une
         // SubScene transparente.
         sub.setFill(Color.TRANSPARENT);
@@ -188,17 +199,23 @@ public final class GameView {
     private void loadBest() {
         best = null;
         refTrace = null;
+        ghostEvents = null;
+        ghostStart = null;
         Records.Entry e = records.table(circuit.id, startMode).best();
         if (e == null || e.replay == null) return;
         try {
             List<Replay.Event> ev = Replay.decode(e.replay);
-            Race r = new Race(track, startMode);
+            Race r = new Race(track, startMode, e.lap);
             Replay.Player p = new Replay.Player(ev);
             LapTrace t = new LapTrace(track.n);
+            Race start = null;
             int guard = 0;
-            while (r.phase != Race.Phase.FINISHED && guard++ < 1_000_000) {
+            while (r.phase != Race.Phase.FINISHED && guard++ < 1_000_000 * (e.lap + 1)) {
                 if (!r.step(p.inputAt(r.tick)) && r.phase != Race.Phase.FINISHED) break;
-                if (r.phase == Race.Phase.RUNNING) t.record(r.car.pos.seg, r.elapsed());
+                if (r.phase == Race.Phase.RUNNING && r.lap == e.lap) {
+                    if (start == null) start = r.copy();
+                    t.record(r.car.pos.seg, r.elapsed());
+                }
             }
             if (r.phase != Race.Phase.FINISHED || r.finishTime != e.time) {
                 System.err.println("Record " + circuit.id + " non reproductible (circuit modifié ?) : fantôme ignoré");
@@ -207,6 +224,8 @@ public final class GameView {
             t.finish(r.finishTime);
             best = e;
             refTrace = t;
+            ghostEvents = ev;
+            ghostStart = start;
         } catch (IllegalArgumentException ex) {
             System.err.println("Replay illisible : " + ex.getMessage());
         }
@@ -214,8 +233,11 @@ public final class GameView {
 
     private void restart() {
         race = new Race(track, startMode);
+        // Tour lancé : la ligne franchie, le tour suivant part aussitôt (on enchaîne les tours sans s'arrêter).
+        race.chain = startMode == Race.StartMode.FLYING;
+        curLapStart = null;
         race.listener = new Race.Listener() {
-            @Override public void onLapStart() { flash("TOUR LANCÉ", Color.WHITE, 1.5); }
+            @Override public void onLapStart() { lapStarted(); }
             @Override public void onCheckpoint(int index, int time) { checkpoint(index, time); }
             @Override public void onInvalid(int code) { invalid(code); }
             @Override public void onFinish(int time) { finishLap(time); }
@@ -227,9 +249,11 @@ public final class GameView {
         trailN = 0;
         trailTick = 0;
         lastLapShow = 0;
-        if (best != null) {
+        ghostOffset = 0;
+        // Un record enchaîné ne se montre qu'une fois recalé sur la ligne (son élan est celui d'un autre tour).
+        if (best != null && ghostEvents != null && best.lap == 0) {
             ghostRace = new Race(track, startMode);
-            ghostPlayer = new Replay.Player(Replay.decode(best.replay));
+            ghostPlayer = new Replay.Player(ghostEvents);
         } else {
             ghostRace = null;
         }
@@ -240,6 +264,23 @@ public final class GameView {
         message = startMode == Race.StartMode.FLYING ? "Appuie sur ↑ ou Z : élan puis tour lancé" : "Appuie sur ↑ ou Z pour lancer ton tour";
         messageColor = Color.WHITE;
         messageUntil = Double.POSITIVE_INFINITY;
+    }
+
+    /** Début d'un tour lancé (sur la ligne) : le fantôme y est recalé, l'affichage du tour précédent remis à zéro. */
+    private void lapStarted() {
+        if (race.lap == 0) flash("TOUR LANCÉ", Color.WHITE, 1.5);
+        else {
+            for (int k = 0; k < 3; k++) { sectors[k] = -1; sectorColors[k] = null; }
+            trailN = 0;
+        }
+        curLapStart = race.copy();
+        curLapStart.chain = false;
+        if (ghostStart != null) {
+            ghostRace = ghostStart.copy();
+            ghostRace.chain = false;
+            ghostPlayer = new Replay.Player(ghostEvents);
+            ghostOffset = ghostRace.tick - race.tick;
+        }
     }
 
     private void checkpoint(int index, int time) {
@@ -284,6 +325,8 @@ public final class GameView {
     private void finishLap(int time) {
         trace.finish(time);
         lastLapEvents = new ArrayList<>(recorder.events);
+        lastLapSkip = race.lap;
+        lastLapSplits = race.splits.stream().mapToInt(Integer::intValue).toArray();
         lastLapTime = time;
         lastLapInvalid = race.invalid;
         lastLapShow = clock + 4;
@@ -297,9 +340,10 @@ public final class GameView {
             e.name = settings.pilotName;
             e.code = settings.pilotCode;
             e.time = time;
-            e.splits = race.splits.stream().mapToInt(Integer::intValue).toArray();
+            e.splits = lastLapSplits;
             e.sectors = Timing.sectorTimes(race.splits, se, time);
             e.replay = Replay.encode(lastLapEvents);
+            e.lap = lastLapSkip;
             Records.Entry previous = best;
             lastRank = records.submit(circuit.id, startMode, e);
             Records.Entry nb = records.table(circuit.id, startMode).best();
@@ -307,6 +351,8 @@ public final class GameView {
                 best = nb;
                 if (nb == e) {
                     refTrace = trace;
+                    ghostEvents = lastLapEvents;
+                    ghostStart = curLapStart;
                 } else {
                     loadBest();
                 }
@@ -316,13 +362,28 @@ public final class GameView {
         } else {
             flash("TOUR ANNULÉ · " + Timing.format(time), Color.web("#ff4b4b"), 4);
         }
+        if (race.chain) {
+            // On continue : bilan du tour en incrustation, le tour suivant est déjà lancé.
+            popupTitle = "TOUR " + (lastLapSkip + 1) + (race.invalid ? " · ANNULÉ" : lastRank == 1 ? " · RECORD" : "");
+            popupTime = Timing.format(time);
+            popupDelta = Double.isNaN(finishDelta) ? "" : Timing.formatDelta((int) finishDelta);
+            popupColor = race.invalid || Double.isNaN(finishDelta) ? Color.WHITE : finishDelta <= 0 ? Color.web("#2fb35f") : Color.web("#ff4b4b");
+            popupUntil = clock + 4;
+            trace = new LapTrace(track.n);
+            return;
+        }
         state = State.FINISHED;
         showResults(time, race.invalid, lastRank);
     }
 
     // ------------------------------------------------------------------ boucle
 
+    private static final boolean PERF = System.getProperty("trackfx.perf") != null;
+    private long perfCull, perfSim, perfUpd, perfHud, perfMaxGap, perfT0;
+
     private void frame(long now) {
+        long pa = System.nanoTime();
+        if (PERF && lastNanos != 0) perfMaxGap = Math.max(perfMaxGap, now - lastNanos);
         double dt = lastNanos == 0 ? 1 / 60.0 : Math.min(0.1, (now - lastNanos) / 1e9);
         lastNanos = now;
         clock += dt;
@@ -331,6 +392,11 @@ public final class GameView {
             fps = fpsFrames / (clock - fpsStart);
             fpsFrames = 0;
             fpsStart = clock;
+            if (PERF) {
+                System.out.printf("PERF fps=%.0f maxGap=%.1fms sim=%.1fms upd=%.1fms hud=%.1fms cull=%.1fms (par seconde)%n", fps, perfMaxGap / 1e6, perfSim / 1e6, perfUpd / 1e6, perfHud / 1e6, perfCull / 1e6);
+                perfCull = 0;
+                perfSim = perfUpd = perfHud = perfMaxGap = 0;
+            }
         }
         Car shown;
         if (state == State.REPLAY) {
@@ -340,18 +406,27 @@ public final class GameView {
             if (state == State.DRIVING || state == State.FINISHED) stepDriving(dt);
             shown = race.car;
         }
+        long pb = System.nanoTime();
         carModel.update(shown, track, state == State.PAUSED ? 0 : dt);
         boolean ghostOn = ghostModelVisible();
         ghostModel.setVisible(ghostOn);
         if (ghostOn) ghostModel.update(ghostRace.car, track, dt);
         rig.update(shown, track, dt);
+        long pk = System.nanoTime();
+        if (sub.getHeight() > 0) world.cull(rig.camera, sub.getWidth() / sub.getHeight());
+        if (PERF) perfCull += System.nanoTime() - pk;
         if (sound != null) {
             boolean paused = state == State.PAUSED || (state == State.REPLAY && replayPaused);
             sound.set(Gearbox.rpm(shown.forwardSpeed), shown.throttle ? 1 : 0, shown.slip, settings.volume,
                     !settings.sound || paused, shown.speed < 0.5);
         }
+        long pc = System.nanoTime();
         if (hudVisible) hudPainter.draw(hud.getGraphicsContext2D(), hud.getWidth(), hud.getHeight());
         else hud.getGraphicsContext2D().clearRect(0, 0, hud.getWidth(), hud.getHeight());
+        if (PERF) {
+            long pd = System.nanoTime();
+            perfSim += pb - pa; perfUpd += pc - pb; perfHud += pd - pc;
+        }
     }
 
     private void stepDriving(double dt) {
@@ -389,11 +464,12 @@ public final class GameView {
 
     private void stepGhost() {
         if (ghostRace == null || race.tick == 0) return;
+        int target = race.tick + ghostOffset;
         if (ghostRace.phase == Race.Phase.FINISHED) {
-            if (ghostRace.tick < race.tick) ghostRace.step(0);
+            if (ghostRace.tick < target) ghostRace.step(0);
             return;
         }
-        while (ghostRace.tick < race.tick && ghostRace.phase != Race.Phase.FINISHED) {
+        while (ghostRace.tick < target && ghostRace.phase != Race.Phase.FINISHED) {
             if (!ghostRace.step(ghostPlayer.inputAt(ghostRace.tick)) && ghostRace.phase != Race.Phase.FINISHED) break;
         }
     }
@@ -405,7 +481,8 @@ public final class GameView {
         if (events == null) return;
         replayEntry = entry;
         replayTitle = title;
-        replayRace = new Race(track, startMode);
+        replayStart = replayStartFor(events, entry != null ? entry.lap : 0);
+        replayRace = replayStart.copy();
         replayPlayer = new Replay.Player(events);
         replaySpeed = 1;
         replayPaused = false;
@@ -420,14 +497,36 @@ public final class GameView {
         messageUntil = 0;
     }
 
+    /** Avant-goût d'un tour enchaîné : le replay commence quelques secondes avant la ligne. */
+    private static final int REPLAY_LEAD = 3000;
+
+    /** Course au point de départ du replay : le début, ou peu avant la ligne pour un tour enchaîné. */
+    private Race replayStartFor(List<Replay.Event> events, int skip) {
+        if (skip == 0) return new Race(track, startMode);
+        Race r = new Race(track, startMode, skip);
+        Replay.Player p = new Replay.Player(events);
+        while (!(r.lap == skip && r.phase == Race.Phase.RUNNING) && r.phase != Race.Phase.FINISHED && r.tick < 50_000_000) advance(r, p);
+        int from = Math.max(0, r.lapStart - REPLAY_LEAD);
+        r = new Race(track, startMode, skip);
+        p = new Replay.Player(events);
+        while (r.tick < from) advance(r, p);
+        return r;
+    }
+
+    private static void advance(Race r, Replay.Player p) {
+        if (!r.step(p.inputAt(r.tick)) && r.phase != Race.Phase.FINISHED) r.step(Car.INPUT_UP);
+    }
+
     private void startReplayDefault() {
-        if (lastLapEvents != null && state == State.FINISHED) {
+        if (lastLapEvents != null && (state == State.FINISHED || race.chain)) {
             Records.Entry e = new Records.Entry();
             e.time = lastLapTime;
             e.name = settings.pilotName;
             e.code = settings.pilotCode;
-            e.splits = race.splits.stream().mapToInt(Integer::intValue).toArray();
-            e.sectors = lastLapInvalid ? new int[0] : Timing.sectorTimes(race.splits, track.data.sectorEnds, lastLapTime);
+            e.splits = lastLapSplits;
+            e.lap = lastLapSkip;
+            java.util.List<Integer> sp = java.util.Arrays.stream(lastLapSplits).boxed().toList();
+            e.sectors = lastLapInvalid ? new int[0] : Timing.sectorTimes(sp, track.data.sectorEnds, lastLapTime);
             startReplay(e, lastLapEvents, lastLapInvalid ? "DERNIER TOUR (ANNULÉ)" : "DERNIER TOUR");
         } else if (best != null) {
             startReplay(best, Replay.decode(best.replay), "RECORD · " + best.name);
@@ -455,7 +554,7 @@ public final class GameView {
             replayEndTimer += dt;
             if (replayEndTimer > 3.5) {
                 // On reboucle le replay.
-                replayRace = new Race(track, startMode);
+                replayRace = replayStart.copy();
                 replayPlayer = new Replay.Player(currentReplayEvents());
                 replayEndTimer = 0;
                 rig.reset();
@@ -490,7 +589,7 @@ public final class GameView {
                 case RIGHT, D -> replaySpeed = Math.min(8, replaySpeed * 2);
                 case LEFT, Q, A -> replaySpeed = Math.max(0.125, replaySpeed / 2);
                 case C -> cycleCamera();
-                case R -> { replayRace = new Race(track, startMode); replayPlayer = new Replay.Player(currentReplayEvents()); rig.reset(); }
+                case R -> { replayRace = replayStart.copy(); replayPlayer = new Replay.Player(currentReplayEvents()); rig.reset(); }
                 case H -> hudVisible = !hudVisible;
                 case M -> toggleSound();
                 default -> { }
@@ -744,7 +843,7 @@ public final class GameView {
 
     /** Pour le script de test : le tour (ou le replay) est-il terminé ? */
     public boolean lapFinished() {
-        return state == State.FINISHED || (state == State.REPLAY && replayRace.phase == Race.Phase.FINISHED);
+        return state == State.FINISHED || (race.chain && state == State.DRIVING && lastLapTime >= 0) || (state == State.REPLAY && replayRace.phase == Race.Phase.FINISHED);
     }
 
     public String debugState() {
